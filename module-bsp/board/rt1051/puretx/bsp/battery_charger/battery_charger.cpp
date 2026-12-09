@@ -43,7 +43,7 @@ namespace bsp::battery_charger
         constexpr std::uint16_t temperatureConversionOffset{0x1DA4};
 
         // Time for charger to settle down after setting configuration
-        constexpr auto chargerSyncTimeMs = 100;
+        constexpr auto chargerSyncTimeMs{100};
 
         namespace fuel_gauge_params
         {
@@ -65,8 +65,8 @@ namespace bsp::battery_charger
             constexpr std::uint16_t DesignCap{0x0C80};
             constexpr std::uint16_t dQacc{0x00C8};
             constexpr std::uint16_t dPacc{0x0C80};
-            /// Charge termination current = 150mA
-            constexpr std::uint16_t ICHGTerm{0x03C0};
+            /// Charge termination current = 125mA
+            constexpr std::uint16_t ICHGTerm{0x0320};
             /// Empty battery = 3V
             constexpr std::uint16_t V_empty{0x965A};
             /// Fully charged threshold = 90%
@@ -98,6 +98,7 @@ namespace bsp::battery_charger
 
         RawSocValue rawSoc{};
         FuelGaugeConfig fuelGaugeConfig{};
+        std::optional<CHG_DETAILS_01> lastChargerDetails{};
 
         constexpr std::uint8_t maxAlertDisabled{0x7F};
         constexpr std::uint8_t minAlertDisabled{0x80};
@@ -109,7 +110,8 @@ namespace bsp::battery_charger
         const std::map<TemperatureRanges, TemperatureThresholds> temperatureRanges{
             {TemperatureRanges::Cold, {std::numeric_limits<std::int8_t>::min(), 1, minAlertDisabled, 1}},
             {TemperatureRanges::Cdeg1to15, {1, 15, 0, 15 + highHysteresis}},
-            {TemperatureRanges::Cdeg15to35, {15, 35, 15 - lowHysteresis, 35 + highHysteresis}},
+            {TemperatureRanges::Cdeg15to30, {15, 30, 15 - lowHysteresis, 30 + highHysteresis}},
+            {TemperatureRanges::Cdeg30to35, {30, 35, 30 - lowHysteresis, 35 + highHysteresis}},
             {TemperatureRanges::Cdeg35to45, {35, 45, 35 - lowHysteresis, 45 + highHysteresis}},
             {TemperatureRanges::Hot, {45, std::numeric_limits<std::int8_t>::max(), 45, maxAlertDisabled}}};
 
@@ -165,7 +167,7 @@ namespace bsp::battery_charger
         int chargerWrite(Registers registerAddress, std::uint8_t value)
         {
             batteryChargerAddress.subAddress = static_cast<std::uint32_t>(registerAddress);
-            const auto ret = i2c->Write(batteryChargerAddress, reinterpret_cast<std::uint8_t *>(&value), sizeof(value));
+            const auto ret                   = i2c->Write(batteryChargerAddress, &value, sizeof(value));
 
             if (ret != sizeof(value)) {
                 return kStatus_Fail;
@@ -189,7 +191,7 @@ namespace bsp::battery_charger
         int chargerTopControllerWrite(Registers registerAddress, std::uint8_t value)
         {
             topControllerAddress.subAddress = static_cast<std::uint32_t>(registerAddress);
-            const auto ret = i2c->Write(topControllerAddress, reinterpret_cast<std::uint8_t *>(&value), sizeof(value));
+            const auto ret                  = i2c->Write(topControllerAddress, &value, sizeof(value));
 
             if (ret != sizeof(value)) {
                 return kStatus_Fail;
@@ -265,6 +267,17 @@ namespace bsp::battery_charger
             lockProtectedChargerRegisters();
         }
 
+        void setTopOffConfiguration(ChargerTopOffCurrentThreshold current, ChargerTopOffTime time)
+        {
+            unlockProtectedChargerRegisters();
+            const auto value = static_cast<std::uint8_t>(current) | static_cast<std::uint8_t>(time) |
+                               static_cast<std::uint8_t>(ChargerBuckPeakCurrentLimit::mA2250);
+            if (chargerWrite(Registers::CHG_CNFG_03, value) != kStatus_Success) {
+                LOG_ERROR("Failed to set top-off charger config");
+            }
+            lockProtectedChargerRegisters();
+        }
+
         void resetUSBCurrentLimit()
         {
             LOG_INFO("USB current limit reset to 500mA");
@@ -273,19 +286,20 @@ namespace bsp::battery_charger
 
         void configureBatteryCharger()
         {
+            setTopOffConfiguration(ChargerTopOffCurrentThreshold::mA125, ChargerTopOffTime::min30);
             setChargeTargetVoltage(ChargeTerminationVoltage::mV4350);
             resetUSBCurrentLimit();
             setMaxChargeCurrent(ChargeCurrentLimit::lim1600mA);
         }
 
-        std::optional<std::uint8_t> getChargerDetails()
+        std::optional<CHG_DETAILS_01> getChargerDetails()
         {
             const auto [status, value] = chargerRead(Registers::CHG_DETAILS_01);
             if (status != kStatus_Success) {
                 LOG_ERROR("Failed to get charger details");
                 return std::nullopt;
             }
-            return value & 0x0F;
+            return static_cast<CHG_DETAILS_01>(value & 0x0F);
         }
 
         BatteryRetval configureFuelGaugeBatteryModel()
@@ -369,7 +383,7 @@ namespace bsp::battery_charger
 
         BatteryRetval fillConfig2RegisterValue()
         {
-            const std::uint16_t regVal =
+            constexpr std::uint16_t regVal =
                 static_cast<std::uint16_t>(CONFIG2::dSOCen) |  // SOC 1% change alert
                 static_cast<std::uint16_t>(CONFIG2::TAlrtEn) | // Temperature alerts
                 static_cast<std::uint16_t>(CONFIG2::OCVQen);   // Enable automatic empty compensation
@@ -393,8 +407,8 @@ namespace bsp::battery_charger
 
         BatteryRetval enableTopIRQs()
         {
-            const std::uint8_t mask = ~(static_cast<std::uint8_t>(TOP_MASK::CHGR_INT_MASK) |
-                                        static_cast<std::uint8_t>(TOP_MASK::FG_INT_MASK));
+            constexpr std::uint8_t mask = ~(static_cast<std::uint8_t>(TOP_MASK::CHGR_INT_MASK) |
+                                            static_cast<std::uint8_t>(TOP_MASK::FG_INT_MASK));
 
             if (chargerTopControllerWrite(Registers::TOP_CONTROLL_IRQ_MASK_REG, mask) != kStatus_Success) {
                 LOG_ERROR("Failed to enable top-level controller IRQs");
@@ -405,7 +419,7 @@ namespace bsp::battery_charger
 
         BatteryRetval enableChargerIRQs()
         {
-            const std::uint8_t mask = ~(static_cast<std::uint8_t>(CHG_MASK::CHG_M));
+            constexpr std::uint8_t mask = ~(static_cast<std::uint8_t>(CHG_MASK::CHG_M));
 
             if (chargerWrite(Registers::CHG_INT_MASK, mask) != kStatus_Success) {
                 LOG_ERROR("Failed to enable charger IRQs");
@@ -417,7 +431,7 @@ namespace bsp::battery_charger
         void initIRQPins()
         {
             /* Initialize MAX77818's INTB pin IRQ */
-            const drivers::DriverGPIOPinParams INTBPinConfig = {
+            constexpr drivers::DriverGPIOPinParams INTBPinConfig = {
                 .dir      = drivers::DriverGPIOPinParams::Direction::Input,
                 .irqMode  = drivers::DriverGPIOPinParams::InterruptMode::IntFallingEdge,
                 .defLogic = 0,
@@ -429,7 +443,7 @@ namespace bsp::battery_charger
             chargerGpio->EnableInterrupt(1 << static_cast<std::uint32_t>(BoardDefinitions::BATTERY_CHARGER_INTB_PIN));
 
             /* Initialize USB protector ~ACK pin IRQ */
-            const drivers::DriverGPIOPinParams USBAckPinConfig = {
+            constexpr drivers::DriverGPIOPinParams USBAckPinConfig = {
                 .dir      = drivers::DriverGPIOPinParams::Direction::Input,
                 .irqMode  = drivers::DriverGPIOPinParams::InterruptMode::IntRisingOrFallingEdge,
                 .defLogic = 0,
@@ -461,29 +475,35 @@ namespace bsp::battery_charger
         {
             switch (temperatureRange) {
             case TemperatureRanges::Cdeg1to15:
-                LOG_DEBUG("1 to 15 cell temperature range");
+                LOG_DEBUG("1-15C cell temperature range, charging with 4.35V@300mA");
                 enableCharging();
                 setChargeTargetVoltage(ChargeTerminationVoltage::mV4350);
                 setMaxChargeCurrent(ChargeCurrentLimit::lim300mA);
                 break;
-            case TemperatureRanges::Cdeg15to35:
-                LOG_DEBUG("15 to 35 cell temperature range");
+            case TemperatureRanges::Cdeg15to30:
+                LOG_DEBUG("15-30C cell temperature range, charging with 4.35V@1600mA");
                 enableCharging();
                 setChargeTargetVoltage(ChargeTerminationVoltage::mV4350);
                 setMaxChargeCurrent(ChargeCurrentLimit::lim1600mA);
                 break;
+            case TemperatureRanges::Cdeg30to35:
+                LOG_DEBUG("30-35C cell temperature range, charging with 4.35V@650mA");
+                enableCharging();
+                setChargeTargetVoltage(ChargeTerminationVoltage::mV4350);
+                setMaxChargeCurrent(ChargeCurrentLimit::lim650mA); // Derate to prevent further temperature rise
+                break;
             case TemperatureRanges::Cdeg35to45:
-                LOG_DEBUG("35 to 45 cell temperature range");
+                LOG_DEBUG("35 to 45 cell temperature range, charging with 4.10V@1600mA");
                 enableCharging();
                 setChargeTargetVoltage(ChargeTerminationVoltage::mV4100);
                 setMaxChargeCurrent(ChargeCurrentLimit::lim1600mA);
                 break;
             case TemperatureRanges::Cold:
-                LOG_DEBUG("Cell temperature too low, charging disabled");
+                LOG_DEBUG("Cell temperature below 1C, charging disabled");
                 disableCharging();
                 break;
             case TemperatureRanges::Hot:
-                LOG_DEBUG("Cell temperature too high, charging disabled");
+                LOG_DEBUG("Cell temperature above 45C, charging disabled");
                 disableCharging();
                 break;
             default:
@@ -524,15 +544,16 @@ namespace bsp::battery_charger
         FuelGaugeConfig::RetCode storeFuelGaugeConfiguration()
         {
             std::vector<Register> configData;
-            if (auto retVal = readFuelGaugeRegisters(configData); retVal != FuelGaugeConfig::RetCode::OK) {
+            if (const auto retVal = readFuelGaugeRegisters(configData); retVal != FuelGaugeConfig::RetCode::OK) {
                 LOG_ERROR("Failed to read fuel gauge registers: %s", magic_enum::enum_name(retVal).data());
                 return retVal;
             }
-            if (auto retVal = fuelGaugeConfig.storeConfiguration(configData); retVal != FuelGaugeConfig::RetCode::OK) {
+            if (const auto retVal = fuelGaugeConfig.storeConfiguration(configData);
+                retVal != FuelGaugeConfig::RetCode::OK) {
                 LOG_ERROR("Failed to store fuel gauge configuration: %s", magic_enum::enum_name(retVal).data());
                 return retVal;
             }
-            if (auto retVal = fuelGaugeConfig.verifyStoredConfiguration(configData);
+            if (const auto retVal = fuelGaugeConfig.verifyStoredConfiguration(configData);
                 retVal != FuelGaugeConfig::RetCode::OK) {
                 LOG_ERROR("Verification of fuel gauge config file failed: %s", magic_enum::enum_name(retVal).data());
                 return retVal;
@@ -592,6 +613,11 @@ namespace bsp::battery_charger
             }
             return FuelGaugeConfig::RetCode::OK;
         }
+
+        bool levelSocToStore(const units::SOC soc, std::uint16_t percentLevelDelta)
+        {
+            return (soc % percentLevelDelta) == 0;
+        }
     } // namespace
 
     int init()
@@ -645,11 +671,6 @@ namespace bsp::battery_charger
         i2c.reset();
         protectorGpio.reset();
         chargerGpio.reset();
-    }
-
-    bool levelSocToStore(const units::SOC soc, std::uint16_t percentLevelDelta)
-    {
-        return (soc % percentLevelDelta) == 0;
     }
 
     void storeBatteryLevelChange(const units::SOC newSocValue)
@@ -747,7 +768,7 @@ namespace bsp::battery_charger
             retVal = BatteryRetval::ChargerNotCharging;
         }
 
-        switch (static_cast<CHG_DETAILS_01>(chargerDetails.value())) {
+        switch (chargerDetails.value()) {
         case CHG_DETAILS_01::CHARGER_DONE:
             retVal = BatteryRetval::ChargingDone;
             onChargingFinished();
@@ -787,8 +808,19 @@ namespace bsp::battery_charger
             break;
 
         default:
-            LOG_ERROR("Unhandled charger details value: 0x%02X", chargerDetails.value());
+            LOG_ERROR("Unhandled charger details value: 0x%02X", static_cast<std::uint8_t>(chargerDetails.value()));
             break;
+        }
+
+        if (!lastChargerDetails.has_value()) {
+            LOG_INFO("Initial charger state: %s", magic_enum::enum_name(chargerDetails.value()).data());
+            lastChargerDetails = chargerDetails;
+        }
+        else if (chargerDetails != lastChargerDetails) {
+            LOG_INFO("Charger state changed: %s -> %s",
+                     magic_enum::enum_name(lastChargerDetails.value()).data(),
+                     magic_enum::enum_name(chargerDetails.value()).data());
+            lastChargerDetails = chargerDetails;
         }
 
         return retVal;
