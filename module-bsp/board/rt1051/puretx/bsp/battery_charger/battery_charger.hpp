@@ -37,7 +37,8 @@ namespace bsp::battery_charger
     {
         Cold,
         Cdeg1to15,
-        Cdeg15to35,
+        Cdeg15to30,
+        Cdeg30to35,
         Cdeg35to45,
         Hot,
         Unknown

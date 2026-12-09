@@ -184,8 +184,9 @@ namespace bsp::battery_charger
     // CHG_CNFG_02 register
     enum class ChargeCurrentLimit
     {
-        lim300mA  = 0x06, /// est. 0.2C of battery
+        lim300mA  = 0x06, /// approx. 0.2C of battery
         lim450mA  = 0x09, /// default
+        lim650mA  = 0x0D, /// approx. 0.4C of battery
         lim1600mA = 0x20, /// 1C of battery
     };
 
@@ -207,6 +208,35 @@ namespace bsp::battery_charger
     {
         mV4100 = 0x12, /// 4.1V
         mV4350 = 0x1D, /// 4.35V nominal battery voltage
+    };
+
+    // CHG_CNFG_03 register
+    enum class ChargerTopOffCurrentThreshold
+    {
+        mA125 = 0x01,
+        mA150 = 0x02 /// default
+    };
+
+    // CHG_CNFG_03 register
+    enum class ChargerTopOffTime
+    {
+        min0  = (0x00 << 3),
+        min10 = (0x01 << 3),
+        min20 = (0x02 << 3),
+        min30 = (0x03 << 3), /// default
+        min40 = (0x04 << 3),
+        min50 = (0x05 << 3),
+        min60 = (0x06 << 3),
+        min70 = (0x07 << 3)
+    };
+
+    // CHG_CNFG_03 register
+    enum class ChargerBuckPeakCurrentLimit
+    {
+        mA3000 = (0x00 << 6),
+        mA2750 = (0x01 << 6),
+        mA2500 = (0x02 << 6),
+        mA2250 = (0x03 << 6) /// default
     };
 
     // CONFIG register bits

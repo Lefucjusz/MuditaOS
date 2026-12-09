@@ -42,9 +42,11 @@ namespace
     {
         using Range = bsp::battery_charger::TemperatureRanges;
         using State = hal::battery::AbstractBatteryCharger::TemperatureState;
+
         switch (range) {
         case Range::Cdeg1to15:
-        case Range::Cdeg15to35:
+        case Range::Cdeg15to30:
+        case Range::Cdeg30to35:
         case Range::Cdeg35to45:
             return State::Normal;
         case Range::Cold:
