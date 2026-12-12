@@ -193,7 +193,7 @@ namespace app
             auto responseStatusMsg    = static_cast<::message::bluetooth::ResponseStatus *>(msg);
             const auto status         = responseStatusMsg->getStatus();
             const auto bluetoothState = status.state == BluetoothStatus::State::On;
-            bluetoothSettingsModel->setStatus(bluetoothState, status.visibility);
+            bluetoothSettingsModel->updateStatus(bluetoothState, status.visibility);
             return sys::MessageNone{};
         });
 

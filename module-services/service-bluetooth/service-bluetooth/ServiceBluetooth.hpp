@@ -82,13 +82,13 @@ class ServiceBluetooth : public sys::Service
 {
   public:
     ServiceBluetooth();
-    ~ServiceBluetooth();
+    ~ServiceBluetooth() override;
 
-    virtual sys::MessagePointer DataReceivedHandler(sys::DataMessage *msg, sys::ResponseMessage *resp) override;
+    sys::MessagePointer DataReceivedHandler(sys::DataMessage *msg, sys::ResponseMessage *resp) override;
     sys::ReturnCodes InitHandler() override;
     sys::ReturnCodes DeinitHandler() override;
     void ProcessCloseReason(sys::CloseReason closeReason) override;
-    virtual sys::ReturnCodes SwitchPowerModeHandler(const sys::ServicePowerMode mode) override;
+    sys::ReturnCodes SwitchPowerModeHandler(const sys::ServicePowerMode mode) override;
 
     void sendWorkerCommand(std::unique_ptr<bluetooth::event::Base> command);
 
